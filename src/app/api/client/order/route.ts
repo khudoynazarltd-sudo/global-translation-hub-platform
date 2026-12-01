@@ -132,11 +132,47 @@ export async function GET(request: Request) {
       );
     }
 
+    let responseStatus = order.status;
+
+    if (order.status === "ready") {
+      const { data: deliveredOrder, error: deliveryStatusError } = await supabaseAdmin
+        .from("orders")
+        .update({ status: "delivered" })
+        .eq("id", order.id)
+        .eq("status", "ready")
+        .select("id")
+        .maybeSingle();
+
+      if (deliveryStatusError) {
+        console.error("Unable to mark order delivered after client opened it:", deliveryStatusError);
+      } else if (deliveredOrder) {
+        responseStatus = "delivered";
+        const { error: historyError } = await supabaseAdmin
+          .from("order_status_history")
+          .insert({
+            order_id: order.id,
+            previous_status: "ready",
+            new_status: "delivered",
+            notes: "Automatically marked delivered after the client opened the secure order link.",
+          });
+        if (historyError) {
+          console.error("Unable to record automatic delivery status:", historyError);
+        }
+      } else {
+        const { data: currentOrder } = await supabaseAdmin
+          .from("orders")
+          .select("status")
+          .eq("id", order.id)
+          .maybeSingle();
+        responseStatus = currentOrder?.status ?? order.status;
+      }
+    }
+
     return NextResponse.json({
       ok: true,
       order: {
         reference: order.order_reference,
-        status: order.status,
+        status: responseStatus,
         paidAt: order.paid_at,
         sourceLanguage: enquiry?.source_language,
         targetLanguage: enquiry?.target_language,

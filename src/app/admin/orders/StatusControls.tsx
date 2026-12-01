@@ -50,6 +50,11 @@ export default function StatusControls({
       }
 
       router.refresh();
+      if (status === "ready" && data.deliveryEmailSent === false) {
+        setErrorMessage(
+          "Status is Ready, but the email could not be sent. Use the delivery section to retry."
+        );
+      }
     } catch (error) {
       setErrorMessage(
         error instanceof Error

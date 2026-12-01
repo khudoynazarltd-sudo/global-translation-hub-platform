@@ -3,6 +3,7 @@ import { requireAdmin } from "@/lib/auth/require-admin";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { createOrderAccessToken } from "@/lib/orders/access-token";
 import { sendTranslationReadyEmail } from "@/lib/email/send-translation-ready";
+import { getPublicAppUrl } from "@/lib/public-app-url";
 
 const ALLOWED_STATUSES = new Set([
   "awaiting_processing",
@@ -59,6 +60,29 @@ export async function POST(
     });
   }
 
+  if (newStatus === "ready") {
+    const { data: certificate, error: certificateError } = await supabaseAdmin
+      .from("certificates")
+      .select("status,bundle_storage_path")
+      .eq("order_id", order.id)
+      .maybeSingle();
+
+    if (certificateError) {
+      console.error("Unable to verify the certified bundle before delivery:", certificateError);
+      return NextResponse.json(
+        { ok: false, message: "Unable to verify the final files." },
+        { status: 500 }
+      );
+    }
+
+    if (certificate?.status !== "issued" || !certificate.bundle_storage_path) {
+      return NextResponse.json(
+        { ok: false, message: "Generate the certified PDF bundle before setting the order to Ready." },
+        { status: 400 }
+      );
+    }
+  }
+
   const { error: updateError } = await supabaseAdmin
     .from("orders")
     .update({
@@ -83,6 +107,8 @@ export async function POST(
       notes: "Status updated through the administration panel.",
     });
 
+  let deliveryEmailSent = false;
+
   if (newStatus === "ready") {
     try {
       const { data: enquiryDetails, error: enquiryError } =
@@ -103,29 +129,11 @@ export async function POST(
       }
 
       if (enquiryDetails?.email) {
-        /*
-          Revoke previous client access links.
-
-          A fresh secure link is issued when the translation
-          becomes ready for collection.
-        */
-        await supabaseAdmin
-          .from("order_access_tokens")
-          .update({
-            revoked_at: new Date().toISOString(),
-          })
-          .eq("order_id", order.id)
-          .is("revoked_at", null);
-
         const clientAccessToken =
           await createOrderAccessToken(order.id);
 
-        const appUrl =
-          process.env.NEXT_PUBLIC_APP_URL ||
-          "http://localhost:3000";
-
         const orderUrl =
-          `${appUrl}/order?token=${encodeURIComponent(
+          `${getPublicAppUrl()}/order?token=${encodeURIComponent(
             clientAccessToken
           )}`;
 
@@ -141,6 +149,8 @@ export async function POST(
 
           orderUrl,
         });
+
+        deliveryEmailSent = true;
       }
     } catch (error) {
       /*
@@ -157,5 +167,6 @@ export async function POST(
   return NextResponse.json({
     ok: true,
     status: newStatus,
+    ...(newStatus === "ready" ? { deliveryEmailSent } : {}),
   });
 }

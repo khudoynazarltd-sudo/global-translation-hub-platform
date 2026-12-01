@@ -7,9 +7,37 @@ import { promoteSourceDocuments } from "@/lib/orders/promote-source-documents";
 import { createOrderAccessToken } from "@/lib/orders/access-token";
 import { sendOrderConfirmedEmail } from "@/lib/email/send-order-confirmed";
 import { sendAdminPaymentReceivedEmail } from "@/lib/email/send-admin-payment-received";
+import { getPublicAppUrl } from "@/lib/public-app-url";
 
 export const runtime = "nodejs";
 
+
+async function addStripeOrderReference(
+  session: Stripe.Checkout.Session,
+  enquiryId: string,
+  orderReference: string
+) {
+  const paymentIntentId =
+    typeof session.payment_intent === "string"
+      ? session.payment_intent
+      : session.payment_intent?.id;
+
+  if (!paymentIntentId) return;
+
+  try {
+    await stripe.paymentIntents.update(paymentIntentId, {
+      description:
+        "GLOBAL TRANSLATION HUB | Order " + orderReference + " | Enquiry " + enquiryId,
+      metadata: {
+        brand: "GLOBAL TRANSLATION HUB",
+        enquiryId,
+        orderReference,
+      },
+    });
+  } catch (error) {
+    console.error("Unable to add the order reference to the Stripe payment:", error);
+  }
+}
 
 function applyOrderSourcePrefix(
   orderReference: string,
@@ -165,6 +193,7 @@ export async function POST(request: Request) {
         }
 
         await recordPaidConversion(existingOrder, enquiryId, session, event);
+        await addStripeOrderReference(session, enquiryId, existingOrder.order_reference);
         return NextResponse.json({
           ok: true,
           orderReference: existingOrder.order_reference,
@@ -282,11 +311,10 @@ if (paymentLinkUpdateError) {
 }
 
 await recordPaidConversion(order, enquiryId, session, event);
+await addStripeOrderReference(session, enquiryId, order.order_reference);
 
     try {
-      const appUrl =
-        process.env.NEXT_PUBLIC_APP_URL ||
-        "http://localhost:3000";
+      const appUrl = getPublicAppUrl();
 
       const adminOrderUrl =
         `${appUrl}/admin/orders/${order.id}`;
@@ -374,9 +402,7 @@ await recordPaidConversion(order, enquiryId, session, event);
       if (clientAccessToken) {
         try {
           if (enquiry.email) {
-            const appUrl =
-              process.env.NEXT_PUBLIC_APP_URL ||
-              "http://localhost:3000";
+            const appUrl = getPublicAppUrl();
 
             const orderUrl =
               `${appUrl}/order?token=${encodeURIComponent(

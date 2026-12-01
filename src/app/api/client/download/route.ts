@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { hashOrderAccessToken } from "@/lib/orders/access-token";
+import { createAttachmentResponse } from "@/lib/files/download-response";
 
 export const runtime = "nodejs";
 
@@ -68,7 +69,7 @@ export async function GET(request: Request) {
 
     const { data: document, error: documentError } = await supabaseAdmin
       .from("documents")
-      .select("id, storage_path, status, enquiry_id")
+      .select("id, storage_path, status, enquiry_id, original_filename, mime_type")
       .eq("id", documentId)
       .eq("enquiry_id", order.enquiry_id)
       .eq("status", "final_translation")
@@ -81,19 +82,23 @@ export async function GET(request: Request) {
       );
     }
 
-    const { data, error: signedUrlError } =
+    const { data: file, error: downloadError } =
       await supabaseAdmin.storage
         .from("order-final-files")
-        .createSignedUrl(document.storage_path, 60);
+        .download(document.storage_path);
 
-    if (signedUrlError || !data?.signedUrl) {
+    if (downloadError || !file) {
       return NextResponse.json(
         { ok: false, message: "Unable to create secure download link." },
         { status: 500 }
       );
     }
 
-    return NextResponse.redirect(data.signedUrl);
+    return createAttachmentResponse(
+      file,
+      document.original_filename || "translation.pdf",
+      document.mime_type || "application/octet-stream"
+    );
   } catch (error) {
     console.error("Client download failed:", error);
 

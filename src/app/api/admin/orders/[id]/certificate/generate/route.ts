@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { randomUUID } from "crypto";
 import { buildCertificateHtml } from "@/lib/certificate/build-certificate-html";
 
 import { renderCertificatePdf } from "@/lib/certificate/render-certificate-pdf";
@@ -16,6 +17,7 @@ import path from "path";
 import { requireAdmin } from "@/lib/auth/require-admin";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import QRCode from "qrcode";
+import { getPublicAppUrl } from "@/lib/public-app-url";
 
 export const runtime = "nodejs";
 
@@ -297,13 +299,8 @@ export async function POST(
         stampBytes
       );
 
-    const siteUrl =
-      process.env.NEXT_PUBLIC_SITE_URL ||
-      "http://localhost:3000";
-
     const verificationUrl =
-      `${siteUrl.replace(/\/$/, "")}` +
-      `/verify?reference=${encodeURIComponent(
+      `${getPublicAppUrl()}/verify?reference=${encodeURIComponent(
         certificate.certificate_reference
       )}`;
 
@@ -861,7 +858,7 @@ export async function POST(
 
     const storagePath =
       `${order.order_reference}/` +
-      `${order.order_reference}-Certified-Translation-${bundleVersion}.pdf`;
+      `${order.order_reference}-Certified-Translation-${bundleVersion}-${randomUUID()}.pdf`;
 
     /*
       If an older bundle exists for this certificate,

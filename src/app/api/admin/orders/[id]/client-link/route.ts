@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/auth/require-admin";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { createOrderAccessToken } from "@/lib/orders/access-token";
+import { getPublicAppUrl } from "@/lib/public-app-url";
 
 export const runtime = "nodejs";
 
@@ -26,20 +27,9 @@ export async function POST(
     );
   }
 
-  await supabaseAdmin
-    .from("order_access_tokens")
-    .update({
-      revoked_at: new Date().toISOString(),
-    })
-    .eq("order_id", order.id)
-    .is("revoked_at", null);
-
   const token = await createOrderAccessToken(order.id);
 
-  const appUrl =
-    process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
-
-  const url = `${appUrl}/order?token=${encodeURIComponent(token)}`;
+  const url = `${getPublicAppUrl()}/order?token=${encodeURIComponent(token)}`;
 
   return NextResponse.json({
     ok: true,

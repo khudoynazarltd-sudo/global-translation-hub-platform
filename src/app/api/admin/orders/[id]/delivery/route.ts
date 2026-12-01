@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/auth/require-admin";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { createOrderAccessToken } from "@/lib/orders/access-token";
+import { getPublicAppUrl } from "@/lib/public-app-url";
 import { sendTranslationReadyEmail } from "@/lib/email/send-translation-ready";
 
 export const runtime = "nodejs";
@@ -27,6 +28,7 @@ export async function POST(
       id,
       order_reference,
       enquiry_id,
+      status,
       enquiries (
         full_name,
         email
@@ -51,6 +53,13 @@ export async function POST(
       {
         status: 404,
       }
+    );
+  }
+
+  if (order.status !== "ready") {
+    return NextResponse.json(
+      { ok: false, message: "The client delivery email can only be sent after the order is Ready." },
+      { status: 409 }
     );
   }
 
@@ -110,58 +119,13 @@ export async function POST(
     );
   }
 
-  const {
-    error: revokeError,
-  } = await supabaseAdmin
-    .from(
-      "order_access_tokens"
-    )
-    .update({
-      revoked_at:
-        new Date().toISOString(),
-    })
-    .eq(
-      "order_id",
-      order.id
-    )
-    .is(
-      "revoked_at",
-      null
-    );
-
-  if (revokeError) {
-    console.error(
-      "Unable to revoke previous client access links:",
-      revokeError
-    );
-
-    return NextResponse.json(
-      {
-        ok: false,
-        message:
-          "Unable to prepare secure client access.",
-      },
-      {
-        status: 500,
-      }
-    );
-  }
-
   const token =
     await createOrderAccessToken(
       order.id
     );
 
-  const appUrl =
-    process.env
-      .NEXT_PUBLIC_APP_URL ||
-    process.env
-      .NEXT_PUBLIC_SITE_URL ||
-    "http://localhost:3000";
-
   const url =
-    `${appUrl.replace(/\/$/, "")}` +
-    `/order?token=${encodeURIComponent(
+    `${getPublicAppUrl()}/order?token=${encodeURIComponent(
       token
     )}`;
 

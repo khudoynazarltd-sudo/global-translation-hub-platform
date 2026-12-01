@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { randomBytes } from "crypto";
 import { stripe } from "@/lib/stripe/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
+import { getPublicAppUrl } from "@/lib/public-app-url";
 
 export const runtime = "nodejs";
 
@@ -94,8 +95,7 @@ if (enquiry.requires_manual_review) {
       Number(enquiry.indicative_price) * 100
     );
 
-    const appUrl =
-      process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
+    const appUrl = getPublicAppUrl();
 
     const session = await stripe.checkout.sessions.create({
       mode: "payment",
@@ -116,8 +116,19 @@ if (enquiry.requires_manual_review) {
         },
       ],
 
+      client_reference_id: enquiry.id,
+
       metadata: {
+        brand: "GLOBAL TRANSLATION HUB",
         enquiryId: enquiry.id,
+      },
+
+      payment_intent_data: {
+        description: "GLOBAL TRANSLATION HUB | Enquiry " + enquiry.id,
+        metadata: {
+          brand: "GLOBAL TRANSLATION HUB",
+          enquiryId: enquiry.id,
+        },
       },
 
       success_url: `${appUrl}/payment/success?session_id={CHECKOUT_SESSION_ID}`,

@@ -21,6 +21,7 @@ import {
 import {
   sendQuotationReadyEmail,
 } from "@/lib/email/send-quotation-ready";
+import { getPublicAppUrl } from "@/lib/public-app-url";
 
 
 export const runtime =
@@ -279,9 +280,7 @@ const expiresAt =
       );
 
 
-    const appUrl =
-      process.env.NEXT_PUBLIC_APP_URL ||
-      "http://localhost:3000";
+    const appUrl = getPublicAppUrl();
 
 
     const session =
@@ -315,9 +314,19 @@ const expiresAt =
           },
         ],
 
+        client_reference_id: enquiry.id,
+
         metadata: {
-          enquiryId:
-            enquiry.id,
+          brand: "GLOBAL TRANSLATION HUB",
+          enquiryId: enquiry.id,
+        },
+
+        payment_intent_data: {
+          description: "GLOBAL TRANSLATION HUB | Enquiry " + enquiry.id,
+          metadata: {
+            brand: "GLOBAL TRANSLATION HUB",
+            enquiryId: enquiry.id,
+          },
         },
 
         success_url:

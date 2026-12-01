@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { hashOrderAccessToken } from "@/lib/orders/access-token";
+import { createAttachmentResponse } from "@/lib/files/download-response";
 
 export const runtime = "nodejs";
 
@@ -72,6 +73,26 @@ const {
       );
     }
 
+    const { data: order, error: orderError } = await supabaseAdmin
+      .from("orders")
+      .select("status,order_reference")
+      .eq("id", access.order_id)
+      .maybeSingle();
+
+    if (orderError || !order) {
+      return NextResponse.json(
+        { ok: false, message: "Order not found." },
+        { status: 404 }
+      );
+    }
+
+    if (!["ready", "delivered"].includes(order.status)) {
+      return NextResponse.json(
+        { ok: false, message: "The translation is not yet available for download." },
+        { status: 403 }
+      );
+    }
+
     const {
       data: certificate,
       error: certificateError,
@@ -100,24 +121,12 @@ const {
       );
     }
 
-    const {
-      data,
-      error: signedUrlError,
-    } = await supabaseAdmin.storage
+    const { data: bundleFile, error: bundleDownloadError } = await supabaseAdmin.storage
       .from("certified-bundles")
-      .createSignedUrl(
-        certificate.bundle_storage_path,
-        120
-      );
+      .download(certificate.bundle_storage_path);
 
-    if (
-      signedUrlError ||
-      !data?.signedUrl
-    ) {
-      console.error(
-        "Client bundle signed URL failed:",
-        signedUrlError
-      );
+    if (bundleDownloadError || !bundleFile) {
+      console.error("Client bundle download failed:", bundleDownloadError);
 
       return NextResponse.json(
         {
@@ -150,8 +159,10 @@ if (downloadEventError) {
   );
 }
 
-return NextResponse.redirect(
-  data.signedUrl
+return createAttachmentResponse(
+  bundleFile,
+  "GLOBAL-TRANSLATION-HUB-" + order.order_reference + "-Certified-Translation.pdf",
+  "application/pdf"
 );
   } catch (error) {
     console.error(

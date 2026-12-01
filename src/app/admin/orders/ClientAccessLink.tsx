@@ -6,10 +6,12 @@ export default function ClientAccessLink({
   orderId,
   bundleReady,
   clientEmail,
+  currentStatus,
 }: {
   orderId: string;
   bundleReady: boolean;
   clientEmail?: string | null;
+  currentStatus: string;
 }) {
   const [url, setUrl] = useState("");
   const [loading, setLoading] = useState(false);
@@ -63,6 +65,7 @@ export default function ClientAccessLink({
   async function sendByEmail() {
     if (
       !bundleReady ||
+      currentStatus !== "ready" ||
       !clientEmail
     ) {
       return;
@@ -122,9 +125,8 @@ export default function ClientAccessLink({
       </h2>
 
       <p className="mt-2 text-sm leading-6 text-[#65736b]">
-        Generate or send a secure client link for the completed certified
-        translation. Generating a new link revokes previously issued links
-        for this order.
+        Generate a secure link for staff use. The client email is sent only
+        after the order is marked Ready.
       </p>
 
       {!bundleReady && (
@@ -151,11 +153,12 @@ export default function ClientAccessLink({
           disabled={
             sending ||
             !bundleReady ||
+            currentStatus !== "ready" ||
             !clientEmail
           }
           className="rounded-xl border border-[#087f5b] px-6 py-3 font-semibold text-[#087f5b] disabled:opacity-50"
         >
-          {sending ? "Sending..." : "Send to Client by Email"}
+          {sending ? "Sending..." : currentStatus === "ready" ? "Send to Client by Email" : "Available after Ready"}
         </button>
       </div>
 

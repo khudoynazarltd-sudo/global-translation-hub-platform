@@ -379,6 +379,7 @@ export default async function AdminOrderDetailsPage({
           <FinalFileUpload orderId={order.id} />
           <ClientAccessLink
             orderId={order.id}
+            currentStatus={order.status}
             bundleReady={
               certificate?.status ===
                 "issued" &&
