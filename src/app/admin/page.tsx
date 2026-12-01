@@ -145,31 +145,18 @@ export default async function AdminDashboardPage() {
           "path",
           "like",
           "/quote-funnel/%"
-        ),
-
+        )
+        .not("path", "like", "/admin%")
+        .not("path", "like", "/translator%")
+        .not("path", "like", "/api%"),
       supabaseAdmin
-        .from(
-          "website_visits"
-        )
-        .select(
-          "id",
-          {
-            count:
-              "exact",
-
-            head:
-              true,
-          }
-        )
-        .gte(
-          "created_at",
-          last7Days
-        )
-        .not(
-          "path",
-          "like",
-          "/quote-funnel/%"
-        ),
+        .from("website_visits")
+        .select("id", { count: "exact", head: true })
+        .gte("created_at", last7Days)
+        .not("path", "like", "/quote-funnel/%")
+        .not("path", "like", "/admin%")
+        .not("path", "like", "/translator%")
+        .not("path", "like", "/api%"),
 
       supabaseAdmin
         .from(
@@ -193,7 +180,10 @@ export default async function AdminDashboardPage() {
           "path",
           "like",
           "/quote-funnel/%"
-        ),
+        )
+        .not("path", "like", "/admin%")
+        .not("path", "like", "/translator%")
+        .not("path", "like", "/api%"),
 
       supabaseAdmin
         .from(
@@ -221,7 +211,10 @@ export default async function AdminDashboardPage() {
         )
         .limit(
           5000
-        ),
+        )
+        .not("path", "like", "/admin%")
+        .not("path", "like", "/translator%")
+        .not("path", "like", "/api%"),
     ]);
 
 
@@ -232,9 +225,8 @@ export default async function AdminDashboardPage() {
   const funnelRows =
     analyticsRows.filter(
       (visit) =>
-        visit.path.startsWith(
-          "/quote-funnel/"
-        )
+        visit.path === "/quote" ||
+        visit.path.startsWith("/quote-funnel/")
     );
 
   const trafficRows =
@@ -387,35 +379,27 @@ export default async function AdminDashboardPage() {
   const quoteFunnelSteps = [
     [
       "Quote Opened",
-      "/quote-funnel/upload",
+      ["/quote", "/quote-funnel/upload", "/quote-funnel/language"],
     ],
     [
-      "Language Reached",
-      "/quote-funnel/language",
+      "Step 1 · Document",
+      ["/quote-funnel/upload", "/quote-funnel/language"],
     ],
     [
-      "Document Type Reached",
-      "/quote-funnel/document",
+      "Step 2 · Details",
+      ["/quote-funnel/document", "/quote-funnel/purpose"],
     ],
     [
-      "Purpose Reached",
-      "/quote-funnel/purpose",
+      "Step 3 · Quote & Contact",
+      ["/quote-funnel/turnaround", "/quote-funnel/contact"],
     ],
     [
-      "Turnaround / Price Reached",
-      "/quote-funnel/turnaround",
-    ],
-    [
-      "Contact Details Reached",
-      "/quote-funnel/contact",
-    ],
-    [
-      "Review Reached",
-      "/quote-funnel/review",
+      "Step 4 · Review",
+      ["/quote-funnel/review"],
     ],
     [
       "Enquiry Submitted",
-      "/quote-funnel/result",
+      ["/quote-funnel/result"],
     ],
   ] as const;
 
@@ -426,13 +410,13 @@ export default async function AdminDashboardPage() {
         label,
         path,
       ]) => {
+        const paths: readonly string[] = path;
         const sessions =
           new Set(
             funnelRows
               .filter(
                 (visit) =>
-                  visit.path ===
-                  path
+                  paths.includes(visit.path)
               )
               .map(
                 (visit) =>
@@ -624,7 +608,7 @@ export default async function AdminDashboardPage() {
             </h3>
 
             <p className="mt-1 text-sm text-[#69766f]">
-              Unique browser sessions that reached each stage of the quotation process.
+              The stages match the four steps shown in the quote form, followed by submitted enquiries.
             </p>
           </div>
 
