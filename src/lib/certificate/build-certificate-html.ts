@@ -121,7 +121,7 @@ export async function buildCertificateHtml({
     process.env
       .CERTIFICATE_CONTACT_EMAIL
       ?.trim() ||
-    null;
+    "khudoynazarltd@gmail.com";
 
 
   return renderCertificateHtml({

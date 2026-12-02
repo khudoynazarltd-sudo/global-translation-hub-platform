@@ -63,7 +63,7 @@ export function renderCertificateHtml(
       ? `Email: ${escapeHtml(
           input.contactEmail
         )}`
-      : "Email: corporate email to be confirmed";
+      : "Email: khudoynazarltd@gmail.com";
 
   const securityPattern =
     Array.from(
