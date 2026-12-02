@@ -111,10 +111,29 @@ export async function POST(
       );
     }
 
+    /*
+      Preserve the original certification date when a
+      certificate that has already been issued is
+      regenerated. QR verification shows this date, so it
+      must match the date printed on previously issued copies.
+    */
+    const wasIssuedBefore =
+      certificate.status === "issued" ||
+      Boolean(certificate.bundle_storage_path);
+
     const certificationDate =
-      new Date()
-        .toISOString()
-        .slice(0, 10);
+      wasIssuedBefore &&
+      certificate.certification_date
+        ? certificate.certification_date
+        : new Date()
+            .toISOString()
+            .slice(0, 10);
+
+    const dateReturned =
+      wasIssuedBefore &&
+      certificate.date_returned
+        ? certificate.date_returned
+        : certificationDate;
 
     const {
       data: certificateForBundle,
@@ -123,7 +142,7 @@ export async function POST(
       .from("certificates")
       .update({
         date_returned:
-          certificationDate,
+          dateReturned,
 
         certification_date:
           certificationDate,

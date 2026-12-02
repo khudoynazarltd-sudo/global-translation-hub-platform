@@ -27,7 +27,8 @@ export async function POST(
         date_returned,
         certification_date,
         certification_statement,
-        status
+        status,
+        bundle_storage_path
       `)
       .eq("order_id", orderId)
       .maybeSingle();
@@ -64,13 +65,29 @@ ok: false,
 const approvedAt = new Date().toISOString();
 const approvedDate = approvedAt.slice(0, 10);
 
+// Keep the original dates if this certificate has already been issued,
+// so QR verification of previously issued copies stays consistent.
+const wasIssuedBefore =
+  certificate.status === "issued" ||
+  Boolean(certificate.bundle_storage_path);
+
+const keptCertificationDate =
+  wasIssuedBefore && certificate.certification_date
+    ? certificate.certification_date
+    : approvedDate;
+
+const keptDateReturned =
+  wasIssuedBefore && certificate.date_returned
+    ? certificate.date_returned
+    : approvedDate;
+
 const { data: approvedCertificate, error: updateError } =
 await supabaseAdmin
 .from("certificates")
 .update({
 status: "approved",
-date_returned: approvedDate,
-certification_date: approvedDate,
+date_returned: keptDateReturned,
+certification_date: keptCertificationDate,
 approved_at: approvedAt,
 updated_at: approvedAt,
 })
