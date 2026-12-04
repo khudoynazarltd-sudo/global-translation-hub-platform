@@ -1,5 +1,10 @@
 import { randomUUID } from "crypto";
 import { NextResponse } from "next/server";
+import {
+  filenameWithExtension,
+  sanitizeUploadedFile,
+  UnsupportedFileError,
+} from "@/lib/files/sanitize-file";
 
 import {
   sendEnquiryReceivedEmail,
@@ -17,6 +22,10 @@ import {
 import { supabaseAdmin } from "@/lib/supabase/admin";
 
 export const runtime = "nodejs";
+export const maxDuration = 60;
+
+const PENDING_DOCUMENT_PATH =
+  /^pending-documents\/[0-9a-f-]{36}\.(pdf|jpg|png)$/;
 
 const ALLOWED_TYPES = new Set([
   "application/pdf",
@@ -39,21 +48,6 @@ type DocumentUploadMetadata = {
   label: string;
   pageCount: number | null;
 };
-
-function getExtension(
-  mimeType: string
-) {
-  switch (mimeType) {
-    case "application/pdf":
-      return "pdf";
-    case "image/jpeg":
-      return "jpg";
-    case "image/png":
-      return "png";
-    default:
-      return null;
-  }
-}
 
 function allowed(
   value: string,
@@ -242,6 +236,18 @@ export async function POST(
           "documentItems"
         )
       );
+
+    // Documents uploaded directly to storage by the browser.
+    const documentUploads =
+      parseMediaItems(
+        formData.get(
+          "documentUploads"
+        )
+      );
+
+    const totalDocumentCount =
+      documentFiles.length +
+      documentUploads.length;
 
     const fullName = String(
       formData.get("fullName") ?? ""
@@ -460,7 +466,7 @@ export async function POST(
 
     if (
       !isMediaService &&
-      documentFiles.length === 0
+      totalDocumentCount === 0
     ) {
       return NextResponse.json(
         {
@@ -636,6 +642,23 @@ export async function POST(
               file.size <= 0
                 ? `The uploaded file \"${file.name}\" is empty.`
                 : `The file \"${file.name}\" exceeds the 15 MB limit.`,
+          },
+          { status: 400 }
+        );
+      }
+    }
+
+    for (const item of documentUploads) {
+      if (
+        !PENDING_DOCUMENT_PATH.test(
+          item.path
+        )
+      ) {
+        return NextResponse.json(
+          {
+            ok: false,
+            message:
+              "Invalid document storage path.",
           },
           { status: 400 }
         );
@@ -823,7 +846,7 @@ export async function POST(
 
     const requiresManualReview =
       isMediaService ||
-      documentFiles.length > 1 ||
+      totalDocumentCount > 1 ||
       serviceRecord.manual_review ===
         true ||
       quote.requiresManualReview;
@@ -943,30 +966,104 @@ export async function POST(
     enquiryId = enquiry.id;
 
     if (!isMediaService) {
+      // Pending uploads are removed on failure as well.
+      storagePathsToCleanup.push(
+        ...documentUploads.map(
+          (item) => item.path
+        )
+      );
+
+      const documentSources: Array<
+        | { kind: "file"; file: File }
+        | { kind: "upload"; item: MediaUploadItem }
+      > = [
+        ...documentFiles.map(
+          (file) => ({
+            kind: "file" as const,
+            file,
+          })
+        ),
+        ...documentUploads.map(
+          (item) => ({
+            kind: "upload" as const,
+            item,
+          })
+        ),
+      ];
+
       for (
         const [
           index,
-          file,
-        ] of documentFiles.entries()
+          source,
+        ] of documentSources.entries()
       ) {
         const metadata =
           documentItems[index] ??
           null;
 
-        const extension =
-          getExtension(file.type);
+        let originalBytes: ArrayBuffer;
+        let originalFilename: string;
 
-        if (!extension) {
-          throw new Error(
-            "Unable to determine file extension."
+        if (source.kind === "file") {
+          originalBytes =
+            await source.file.arrayBuffer();
+          originalFilename =
+            source.file.name;
+        } else {
+          const {
+            data: pendingFile,
+            error: pendingError,
+          } = await supabaseAdmin.storage
+            .from(
+              "temporary-enquiries"
+            )
+            .download(
+              source.item.path
+            );
+
+          if (
+            pendingError ||
+            !pendingFile
+          ) {
+            throw new UnsupportedFileError(
+              "One of your documents was not received. Please upload it again."
+            );
+          }
+
+          originalBytes =
+            await pendingFile.arrayBuffer();
+          originalFilename =
+            source.item.originalFilename ||
+            "document";
+        }
+
+        if (
+          originalBytes.byteLength <= 0 ||
+          originalBytes.byteLength >
+            MAX_FILE_SIZE
+        ) {
+          throw new UnsupportedFileError(
+            originalBytes.byteLength <= 0
+              ? `The uploaded file "${originalFilename}" is empty.`
+              : `The file "${originalFilename}" exceeds the 15 MB limit.`
           );
         }
 
-        const storagePath =
-          `${enquiryId}/${randomUUID()}.${extension}`;
+        // Remove all metadata and verify the real file type.
+        const cleaned =
+          await sanitizeUploadedFile(
+            originalBytes,
+            {
+              allowedTypes: [
+                "pdf",
+                "jpeg",
+                "png",
+              ],
+            }
+          );
 
-        const arrayBuffer =
-          await file.arrayBuffer();
+        const storagePath =
+          `${enquiryId}/${randomUUID()}.${cleaned.extension}`;
 
         const {
           error: uploadError,
@@ -976,10 +1073,10 @@ export async function POST(
           )
           .upload(
             storagePath,
-            arrayBuffer,
+            cleaned.bytes,
             {
               contentType:
-                file.type,
+                cleaned.mimeType,
               upsert: false,
             }
           );
@@ -1009,11 +1106,14 @@ export async function POST(
             storage_path:
               storagePath,
             original_filename:
-              file.name,
+              filenameWithExtension(
+                originalFilename,
+                cleaned.extension
+              ),
             mime_type:
-              file.type,
+              cleaned.mimeType,
             file_size:
-              file.size,
+              cleaned.bytes.length,
             document_type:
               metadata?.documentType ||
               null,
@@ -1037,6 +1137,27 @@ export async function POST(
 
           throw new Error(
             "Unable to save document metadata."
+          );
+        }
+      }
+
+      if (documentUploads.length > 0) {
+        const {
+          error: pendingRemoveError,
+        } = await supabaseAdmin.storage
+          .from(
+            "temporary-enquiries"
+          )
+          .remove(
+            documentUploads.map(
+              (item) => item.path
+            )
+          );
+
+        if (pendingRemoveError) {
+          console.error(
+            "Pending document removal failed:",
+            pendingRemoveError
           );
         }
       }
@@ -1207,6 +1328,20 @@ export async function POST(
         .from("enquiries")
         .delete()
         .eq("id", enquiryId);
+    }
+
+    if (
+      error instanceof
+      UnsupportedFileError
+    ) {
+      return NextResponse.json(
+        {
+          ok: false,
+          message:
+            error.message,
+        },
+        { status: 400 }
+      );
     }
 
     return NextResponse.json(

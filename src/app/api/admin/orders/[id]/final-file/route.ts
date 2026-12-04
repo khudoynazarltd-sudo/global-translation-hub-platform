@@ -1,3 +1,9 @@
+import {
+  filenameWithExtension,
+  sanitizeUploadedFile,
+  UnsupportedFileError,
+  type SanitizedFile,
+} from "@/lib/files/sanitize-file";
 import { NextResponse } from "next/server";
 import { randomUUID } from "crypto";
 import { requireAdmin } from "@/lib/auth/require-admin";
@@ -84,13 +90,33 @@ export async function POST(
     );
   }
 
-  const storagePath = `${order.order_reference}/${randomUUID()}.${extension}`;
-  const arrayBuffer = await file.arrayBuffer();
+  // Remove author, dates and other document properties.
+  let cleaned: SanitizedFile;
+
+  try {
+    cleaned = await sanitizeUploadedFile(await file.arrayBuffer(), {
+      allowedTypes: [extension === "pdf" ? "pdf" : "docx"],
+    });
+  } catch (error) {
+    return NextResponse.json(
+      {
+        ok: false,
+        message:
+          error instanceof UnsupportedFileError
+            ? error.message
+            : "The file could not be processed.",
+      },
+      { status: 400 }
+    );
+  }
+
+  const storagePath = `${order.order_reference}/${randomUUID()}.${cleaned.extension}`;
+  const arrayBuffer = cleaned.bytes;
 
   const { error: uploadError } = await supabaseAdmin.storage
     .from("order-final-files")
     .upload(storagePath, arrayBuffer, {
-      contentType: file.type,
+      contentType: cleaned.mimeType,
       upsert: false,
     });
 
@@ -108,9 +134,9 @@ export async function POST(
     .insert({
       enquiry_id: order.enquiry_id,
       storage_path: storagePath,
-      original_filename: file.name,
-      mime_type: file.type,
-      file_size: file.size,
+      original_filename: filenameWithExtension(file.name, cleaned.extension),
+      mime_type: cleaned.mimeType,
+      file_size: cleaned.bytes.length,
       status: "final_translation",
       expires_at: null,
     });

@@ -1,4 +1,10 @@
 import {
+  filenameWithExtension,
+  sanitizeUploadedFile,
+  UnsupportedFileError,
+  type SanitizedFile,
+} from "@/lib/files/sanitize-file";
+import {
   randomUUID,
 } from "crypto";
 
@@ -28,33 +34,6 @@ const ALLOWED_TYPES =
   ]);
 
 
-function extensionForFile(
-  file: File
-) {
-  const name =
-    file.name.toLowerCase();
-
-  if (name.endsWith(".pdf")) {
-    return ".pdf";
-  }
-
-  if (
-    name.endsWith(".jpg") ||
-    name.endsWith(".jpeg")
-  ) {
-    return ".jpg";
-  }
-
-  if (name.endsWith(".png")) {
-    return ".png";
-  }
-
-  if (name.endsWith(".docx")) {
-    return ".docx";
-  }
-
-  return "";
-}
 
 
 export async function POST(
@@ -212,16 +191,52 @@ export async function POST(
     ).toISOString();
 
 
+  // Remove all metadata and verify the real file type before storing.
+  const cleanedFiles =
+    new Map<File, SanitizedFile>();
+
+  for (const file of files) {
+    try {
+      cleanedFiles.set(
+        file,
+        await sanitizeUploadedFile(
+          await file.arrayBuffer(),
+          {
+            allowedTypes: [
+              "pdf",
+              "jpeg",
+              "png",
+              "docx",
+            ],
+          }
+        )
+      );
+    } catch (error) {
+      return NextResponse.json(
+        {
+          ok: false,
+          message:
+            `"${file.name}": ` +
+            (error instanceof UnsupportedFileError
+              ? error.message
+              : "The file could not be processed."),
+        },
+        { status: 400 }
+      );
+    }
+  }
+
   const uploadedPaths:
     string[] =
     [];
 
 
   for (const file of files) {
+    const cleaned =
+      cleanedFiles.get(file)!;
+
     const extension =
-      extensionForFile(
-        file
-      );
+      `.${cleaned.extension}`;
 
 
     const storagePath =
@@ -229,7 +244,7 @@ export async function POST(
 
 
     const fileBytes =
-      await file.arrayBuffer();
+      cleaned.bytes;
 
 
     const {
@@ -244,7 +259,7 @@ export async function POST(
           fileBytes,
           {
             contentType:
-              file.type,
+              cleaned.mimeType,
 
             upsert:
               false,
@@ -304,13 +319,16 @@ export async function POST(
             storagePath,
 
           original_filename:
-            file.name,
+            filenameWithExtension(
+              file.name,
+              cleaned.extension
+            ),
 
           mime_type:
-            file.type,
+            cleaned.mimeType,
 
           file_size:
-            file.size,
+            cleaned.bytes.length,
 
           page_count:
             pageCount,

@@ -9,6 +9,14 @@ import {
 import {
   createClient,
 } from "@/lib/supabase/client";
+import {
+  prepareUploadFile,
+} from "@/lib/files/prepare-upload-file";
+import {
+  readJsonResponse,
+  runWithConcurrency,
+  uploadFileWithSignedUrl,
+} from "@/lib/files/direct-upload";
 
 type Step =
   | "upload"
@@ -465,6 +473,7 @@ export default function QuotePage() {
   const [termsAccepted, setTermsAccepted] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
+  const [uploadStatus, setUploadStatus] = useState("");
   const [submissionError, setSubmissionError] = useState("");
   const [result, setResult] = useState<SubmissionResult | null>(null);
 
@@ -1539,12 +1548,81 @@ async function loadPriceGuide() {
         new FormData();
 
       if (!isMediaService) {
-        for (const item of selectedDocuments) {
-          formData.append(
-            "files",
-            item.file
+        /*
+          Each document is prepared in the browser (photo metadata
+          removed, size reduced) and uploaded directly to secure
+          storage, two at a time. Only the storage references are
+          sent with the enquiry.
+        */
+        const documentUploads: Array<{
+          path: string;
+          originalFilename: string;
+          mimeType: string;
+          fileSize: number;
+        } | null> = selectedDocuments.map(() => null);
+
+        const failedNames: string[] = [];
+        let finishedCount = 0;
+
+        setUploadStatus(
+          `Uploading documents 0 of ${selectedDocuments.length}...`
+        );
+
+        await runWithConcurrency(
+          selectedDocuments,
+          2,
+          async (item, index) => {
+            try {
+              const prepared =
+                await prepareUploadFile(item.file);
+
+              const { path } =
+                await uploadFileWithSignedUrl({
+                  prepareUrl:
+                    "/api/enquiries/document-upload",
+                  bucket:
+                    "temporary-enquiries",
+                  file: prepared,
+                });
+
+              documentUploads[index] = {
+                path,
+                originalFilename:
+                  prepared.name,
+                mimeType:
+                  prepared.type,
+                fileSize:
+                  prepared.size,
+              };
+            } catch (error) {
+              failedNames.push(
+                error instanceof Error
+                  ? error.message
+                  : `"${item.file.name}" could not be uploaded.`
+              );
+            } finally {
+              finishedCount += 1;
+              setUploadStatus(
+                `Uploading documents ${finishedCount} of ${selectedDocuments.length}...`
+              );
+            }
+          }
+        );
+
+        if (failedNames.length > 0) {
+          throw new Error(
+            failedNames.length === 1
+              ? failedNames[0]
+              : `${failedNames.length} documents could not be uploaded. ${failedNames[0]}`
           );
         }
+
+        setUploadStatus("Submitting enquiry...");
+
+        formData.append(
+          "documentUploads",
+          JSON.stringify(documentUploads)
+        );
 
         formData.append(
           "documentItems",
@@ -1745,8 +1823,10 @@ async function loadPriceGuide() {
         }
       );
 
-      const data: SubmissionResult =
-        await response.json();
+      const data =
+        await readJsonResponse<SubmissionResult>(
+          response
+        );
 
       if (!response.ok || !data.ok) {
         throw new Error(
@@ -1776,6 +1856,7 @@ async function loadPriceGuide() {
       setSubmissionError(message);
     } finally {
       setSubmitting(false);
+      setUploadStatus("");
     }
   }
 
@@ -2206,7 +2287,7 @@ async function loadPriceGuide() {
                           <input
                             type="file"
                             multiple
-                            accept="application/pdf,image/jpeg,image/png"
+                            accept="application/pdf,image/jpeg,image/png,image/heic,image/heif,image/webp,.pdf,.jpg,.jpeg,.png,.heic,.heif,.webp"
                             data-document-id={item.id}
                             data-document-file-input="true"
                             onChange={(event) => {
@@ -2226,7 +2307,7 @@ async function loadPriceGuide() {
                           </div>
 
                           <p className="mt-2 hidden text-sm text-[#69766f] md:block">
-                            PDF, JPG, JPEG or PNG. Maximum file size: 15 MB per file.
+                            PDF, JPG, JPEG or PNG. Maximum file size: 15 MB per file. Photo location and other metadata are removed automatically.
                           </p>
                         </div>
 
@@ -3385,7 +3466,7 @@ async function loadPriceGuide() {
                   className="rounded-lg bg-[#087f5b] px-6 py-3 font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   {submitting
-                    ? "Submitting securely..."
+                    ? uploadStatus || "Submitting securely..."
                     : "Submit Enquiry"}
                 </button>
               </div>

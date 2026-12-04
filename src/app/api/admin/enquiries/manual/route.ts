@@ -1,3 +1,9 @@
+import {
+  filenameWithExtension,
+  sanitizeUploadedFile,
+  UnsupportedFileError,
+  type SanitizedFile,
+} from "@/lib/files/sanitize-file";
 import { randomUUID } from "crypto";
 import { NextResponse } from "next/server";
 
@@ -17,22 +23,6 @@ const ALLOWED_TYPES =
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   ]);
 
-function extensionForFile(file: File) {
-  const original =
-    file.name
-      .split(".")
-      .pop()
-      ?.toLowerCase();
-
-  if (
-    original &&
-    /^[a-z0-9]{1,10}$/.test(original)
-  ) {
-    return `.${original}`;
-  }
-
-  return "";
-}
 
 export async function POST(
   request: Request
@@ -232,6 +222,41 @@ export async function POST(
             1000
       ).toISOString();
 
+    // Remove all metadata and verify the real file type before storing.
+    const cleanedFiles =
+      new Map<File, SanitizedFile>();
+
+    for (const file of files) {
+      try {
+        cleanedFiles.set(
+          file,
+          await sanitizeUploadedFile(
+            await file.arrayBuffer(),
+            {
+              allowedTypes: [
+                "pdf",
+                "jpeg",
+                "png",
+                "docx",
+              ],
+            }
+          )
+        );
+      } catch (error) {
+        return NextResponse.json(
+          {
+            ok: false,
+            message:
+              `"${file.name}": ` +
+              (error instanceof UnsupportedFileError
+                ? error.message
+                : "The file could not be processed."),
+          },
+          { status: 400 }
+        );
+      }
+    }
+
     const {
       data: enquiry,
       error: enquiryError,
@@ -298,14 +323,17 @@ export async function POST(
       [];
 
     for (const file of files) {
+      const cleaned =
+        cleanedFiles.get(file)!;
+
       const extension =
-        extensionForFile(file);
+        `.${cleaned.extension}`;
 
       const storagePath =
         `${enquiry.id}/${randomUUID()}${extension}`;
 
       const fileBytes =
-        await file.arrayBuffer();
+        cleaned.bytes;
 
       const {
         error: uploadError,
@@ -316,7 +344,7 @@ export async function POST(
           fileBytes,
           {
             contentType:
-              file.type,
+              cleaned.mimeType,
 
             upsert: false,
           }
@@ -371,13 +399,16 @@ export async function POST(
             storagePath,
 
           original_filename:
-            file.name,
+            filenameWithExtension(
+              file.name,
+              cleaned.extension
+            ),
 
           mime_type:
-            file.type,
+            cleaned.mimeType,
 
           file_size:
-            file.size,
+            cleaned.bytes.length,
 
           page_count:
             pageCount,

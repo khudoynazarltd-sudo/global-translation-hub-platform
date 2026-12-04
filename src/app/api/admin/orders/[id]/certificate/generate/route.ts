@@ -19,6 +19,7 @@ import { supabaseAdmin } from "@/lib/supabase/admin";
 import QRCode from "qrcode";
 import { getPublicAppUrl } from "@/lib/public-app-url";
 import { sortDocuments } from "@/lib/documents/sort-documents";
+import { cleanBytesForBundle } from "@/lib/files/sanitize-file";
 
 export const runtime = "nodejs";
 
@@ -253,9 +254,13 @@ export async function POST(
         );
       }
 
+      // Remove metadata, including from files uploaded earlier.
       finalPdfBytesList.push(
-        new Uint8Array(
-          await finalFileData.arrayBuffer()
+        await cleanBytesForBundle(
+          new Uint8Array(
+            await finalFileData.arrayBuffer()
+          ),
+          `final translation "${finalPdf.original_filename}"`
         )
       );
     }
@@ -264,7 +269,23 @@ export async function POST(
       sortDocuments(sourceDocuments);
 
     const outputDocument =
-      await PDFDocument.create();
+      await PDFDocument.create({
+        updateMetadata: false,
+      });
+
+    // Neutral document properties only.
+    outputDocument.setTitle(
+      `Certified Translation ${order.order_reference}`
+    );
+    outputDocument.setAuthor(
+      "GLOBAL TRANSLATION HUB"
+    );
+    outputDocument.setCreator(
+      "GLOBAL TRANSLATION HUB"
+    );
+    outputDocument.setProducer(
+      "GLOBAL TRANSLATION HUB"
+    );
 
     const regularFont =
       await outputDocument.embedFont(
@@ -771,9 +792,14 @@ export async function POST(
         );
       }
 
+      // Remove metadata (GPS, capture time, author, ...) and
+      // fix photo orientation, including for files uploaded earlier.
       const sourceBytes =
-        new Uint8Array(
-          await sourceFileData.arrayBuffer()
+        await cleanBytesForBundle(
+          new Uint8Array(
+            await sourceFileData.arrayBuffer()
+          ),
+          `source document ${sourceDocument.id}`
         );
 
       if (

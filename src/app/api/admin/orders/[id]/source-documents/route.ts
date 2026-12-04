@@ -13,6 +13,13 @@ import {
 import {
   supabaseAdmin,
 } from "@/lib/supabase/admin";
+import {
+  filenameWithExtension,
+  sanitizeUploadedFile,
+} from "@/lib/files/sanitize-file";
+import {
+  invalidateCertifiedBundle,
+} from "@/lib/orders/invalidate-certified-bundle";
 
 export const runtime =
   "nodejs";
@@ -28,106 +35,7 @@ const ALLOWED_TYPES =
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   ]);
 
-function extensionForFile(
-  file: File
-) {
-  const name =
-    file.name.toLowerCase();
 
-  if (name.endsWith(".pdf")) {
-    return ".pdf";
-  }
-
-  if (
-    name.endsWith(".jpg") ||
-    name.endsWith(".jpeg")
-  ) {
-    return ".jpg";
-  }
-
-  if (name.endsWith(".png")) {
-    return ".png";
-  }
-
-  if (name.endsWith(".docx")) {
-    return ".docx";
-  }
-
-  return "";
-}
-
-async function invalidateCertifiedBundle(
-  orderId: string
-) {
-  const {
-    data: certificate,
-    error: certificateError,
-  } = await supabaseAdmin
-    .from("certificates")
-    .select(`
-      id,
-      status,
-      bundle_storage_path
-    `)
-    .eq(
-      "order_id",
-      orderId
-    )
-    .maybeSingle();
-
-  if (
-    certificateError ||
-    !certificate ||
-    !certificate.bundle_storage_path
-  ) {
-    return;
-  }
-
-  const oldBundlePath =
-    certificate.bundle_storage_path;
-
-  const {
-    error: updateError,
-  } = await supabaseAdmin
-    .from("certificates")
-    .update({
-      status:
-        "approved",
-
-      bundle_storage_path:
-        null,
-
-      updated_at:
-        new Date().toISOString(),
-    })
-    .eq(
-      "id",
-      certificate.id
-    );
-
-  if (updateError) {
-    throw new Error(
-      "Unable to invalidate the existing certified bundle."
-    );
-  }
-
-  const {
-    error: storageError,
-  } = await supabaseAdmin.storage
-    .from(
-      "certified-bundles"
-    )
-    .remove([
-      oldBundlePath,
-    ]);
-
-  if (storageError) {
-    console.error(
-      "Old certified bundle removal failed:",
-      storageError
-    );
-  }
-}
 
 export async function POST(
   request: Request,
@@ -247,17 +155,23 @@ export async function POST(
 
   try {
     for (const file of files) {
-      const extension =
-        extensionForFile(
-          file
+      // Remove all metadata and verify the real file type.
+      const cleaned =
+        await sanitizeUploadedFile(
+          await file.arrayBuffer(),
+          {
+            allowedTypes: [
+              "pdf",
+              "jpeg",
+              "png",
+              "docx",
+            ],
+          }
         );
 
       const storagePath =
         `${order.order_reference}/` +
-        `${randomUUID()}${extension}`;
-
-      const fileBytes =
-        await file.arrayBuffer();
+        `${randomUUID()}.${cleaned.extension}`;
 
       const {
         error: uploadError,
@@ -268,11 +182,10 @@ export async function POST(
           )
           .upload(
             storagePath,
-            fileBytes,
+            cleaned.bytes,
             {
               contentType:
-                file.type,
-
+                cleaned.mimeType,
               upsert:
                 false,
             }
@@ -297,13 +210,16 @@ export async function POST(
             storagePath,
 
           original_filename:
-            file.name,
+            filenameWithExtension(
+              file.name,
+              cleaned.extension
+            ),
 
           mime_type:
-            file.type,
+            cleaned.mimeType,
 
           file_size:
-            file.size,
+            cleaned.bytes.length,
 
           status:
             "order_source",

@@ -1,4 +1,10 @@
 import {
+  filenameWithExtension,
+  sanitizeUploadedFile,
+  UnsupportedFileError,
+  type SanitizedFile,
+} from "@/lib/files/sanitize-file";
+import {
   NextResponse,
 } from "next/server";
 
@@ -275,13 +281,44 @@ export async function POST(
   }
 
 
+  // Remove author, dates and other document properties.
+  let cleaned: SanitizedFile;
+
+  try {
+    cleaned =
+      await sanitizeUploadedFile(
+        await file.arrayBuffer(),
+        {
+          allowedTypes: [
+            extension === "pdf"
+              ? "pdf"
+              : "docx",
+          ],
+        }
+      );
+  } catch (error) {
+    return NextResponse.json(
+      {
+        ok: false,
+        message:
+          error instanceof UnsupportedFileError
+            ? error.message
+            : "The file could not be processed.",
+      },
+      {
+        status: 400,
+      }
+    );
+  }
+
+
   const storagePath =
     `${order.order_reference}/` +
-    `${randomUUID()}.${extension}`;
+    `${randomUUID()}.${cleaned.extension}`;
 
 
   const arrayBuffer =
-    await file.arrayBuffer();
+    cleaned.bytes;
 
 
   const {
@@ -296,7 +333,7 @@ export async function POST(
         arrayBuffer,
         {
           contentType:
-            file.type,
+            cleaned.mimeType,
 
           upsert:
             false,
@@ -336,13 +373,16 @@ export async function POST(
           storagePath,
 
         original_filename:
-          file.name,
+          filenameWithExtension(
+            file.name,
+            cleaned.extension
+          ),
 
         mime_type:
-          file.type,
+          cleaned.mimeType,
 
         file_size:
-          file.size,
+          cleaned.bytes.length,
 
         status:
           "final_translation",

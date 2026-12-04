@@ -10,6 +10,40 @@ import {
 } from "next/navigation";
 
 import DocumentOrderInput from "@/app/admin/orders/DocumentOrderInput";
+import {
+  prepareUploadFile,
+} from "@/lib/files/prepare-upload-file";
+import {
+  postJson,
+  runWithConcurrency,
+  uploadFileWithSignedUrl,
+} from "@/lib/files/direct-upload";
+
+type UploadState =
+  | "waiting"
+  | "preparing"
+  | "uploading"
+  | "saving"
+  | "done"
+  | "error";
+
+type UploadProgress = {
+  name: string;
+  state: UploadState;
+  error?: string;
+};
+
+const UPLOAD_STATE_LABELS: Record<UploadState, string> = {
+  waiting: "Waiting",
+  preparing: "Preparing (removing metadata)",
+  uploading: "Uploading",
+  saving: "Checking and saving",
+  done: "Added",
+  error: "Failed",
+};
+
+// Number of files uploaded at the same time.
+const UPLOAD_CONCURRENCY = 2;
 
 type SourceDocument = {
   id: string;
@@ -68,74 +102,114 @@ export default function SourceDocumentManager({
   const [errorMessage, setErrorMessage] =
     useState("");
 
+  const [progress, setProgress] =
+    useState<UploadProgress[]>([]);
+
   async function uploadDocuments() {
     if (
-      files.length === 0
+      files.length === 0 ||
+      uploading
     ) {
       return;
     }
 
+    const queue = [...files];
+
     setUploading(true);
     setMessage("");
     setErrorMessage("");
+    setProgress(
+      queue.map((file) => ({
+        name: file.name,
+        state: "waiting",
+      }))
+    );
 
-    try {
-      const formData =
-        new FormData();
-
-      for (const file of files) {
-        formData.append(
-          "files",
-          file
-        );
-      }
-
-      const response =
-        await fetch(
-          `/api/admin/orders/${orderId}/source-documents`,
-          {
-            method: "POST",
-            body:
-              formData,
-          }
-        );
-
-      const data =
-        await response.json();
-
-      if (
-        !response.ok ||
-        !data.ok
-      ) {
-        throw new Error(
-          data.message ||
-            "Unable to add source documents."
-        );
-      }
-
-      setFiles([]);
-
-      if (
-        fileInputRef.current
-      ) {
-        fileInputRef.current.value =
-          "";
-      }
-
-      setMessage(
-        "Source documents added successfully. Regenerate the certified bundle before delivery."
+    const updateProgress = (
+      index: number,
+      update: Partial<UploadProgress>
+    ) => {
+      setProgress((current) =>
+        current.map((item, itemIndex) =>
+          itemIndex === index
+            ? { ...item, ...update }
+            : item
+        )
       );
+    };
 
-      router.refresh();
-    } catch (error) {
-      setErrorMessage(
-        error instanceof Error
-          ? error.message
-          : "Unable to add source documents."
-      );
-    } finally {
-      setUploading(false);
+    const failedFiles: File[] = [];
+    let addedCount = 0;
+
+    await runWithConcurrency(
+      queue,
+      UPLOAD_CONCURRENCY,
+      async (file, index) => {
+        try {
+          updateProgress(index, { state: "preparing" });
+
+          // Photos: metadata removed and size reduced in the browser.
+          const prepared =
+            await prepareUploadFile(file);
+
+          updateProgress(index, { state: "uploading" });
+
+          const { path } =
+            await uploadFileWithSignedUrl({
+              prepareUrl: `/api/admin/orders/${orderId}/source-documents/upload-url`,
+              bucket: "order-source-files",
+              file: prepared,
+            });
+
+          updateProgress(index, { state: "saving" });
+
+          await postJson(
+            `/api/admin/orders/${orderId}/source-documents/complete`,
+            {
+              path,
+              originalFilename: prepared.name,
+            }
+          );
+
+          addedCount += 1;
+          updateProgress(index, { state: "done" });
+        } catch (error) {
+          failedFiles.push(file);
+          updateProgress(index, {
+            state: "error",
+            error:
+              error instanceof Error
+                ? error.message
+                : "Upload failed.",
+          });
+        }
+      }
+    );
+
+    // Keep only failed files selected so they can be retried.
+    setFiles(failedFiles);
+
+    if (
+      failedFiles.length === 0 &&
+      fileInputRef.current
+    ) {
+      fileInputRef.current.value = "";
     }
+
+    if (addedCount > 0) {
+      setMessage(
+        `${addedCount} file${addedCount === 1 ? "" : "s"} added. Regenerate the certified bundle before delivery.`
+      );
+    }
+
+    if (failedFiles.length > 0) {
+      setErrorMessage(
+        `${failedFiles.length} file${failedFiles.length === 1 ? "" : "s"} could not be added. Press the button again to retry only the failed files.`
+      );
+    }
+
+    setUploading(false);
+    router.refresh();
   }
 
   async function deleteDocument(
@@ -220,15 +294,19 @@ export default function SourceDocumentManager({
           }
           type="file"
           multiple
-          accept=".pdf,.jpg,.jpeg,.png,.docx"
-          onChange={(event) =>
+          accept=".pdf,.jpg,.jpeg,.png,.heic,.heif,.webp,.docx,image/*"
+          disabled={uploading}
+          onChange={(event) => {
             setFiles(
               Array.from(
                 event.target.files ??
                   []
               )
-            )
-          }
+            );
+            setProgress([]);
+            setMessage("");
+            setErrorMessage("");
+          }}
           className="block w-full rounded-xl border border-[#d7e1da] bg-white p-3"
         />
 
@@ -257,9 +335,49 @@ export default function SourceDocumentManager({
           className="mt-4 rounded-xl bg-[#087f5b] px-6 py-3 font-semibold text-white disabled:opacity-50"
         >
           {uploading
-            ? "Uploading..."
+            ? `Uploading ${progress.filter((item) => item.state === "done" || item.state === "error").length} of ${progress.length}...`
             : "Add Documents / Photos"}
         </button>
+
+        <p className="mt-3 text-xs leading-5 text-[#65736b]">
+          Photo location, capture time, camera and all other metadata are
+          removed automatically.
+        </p>
+
+        {progress.length > 0 && (
+          <ul className="mt-4 space-y-2">
+            {progress.map((item, index) => (
+              <li
+                key={`${item.name}-${index}`}
+                className="rounded-lg border border-[#e3ebe6] bg-white px-3 py-2 text-sm"
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <span className="truncate font-medium text-[#173025]">
+                    {item.name}
+                  </span>
+
+                  <span
+                    className={
+                      item.state === "done"
+                        ? "shrink-0 font-semibold text-[#087f5b]"
+                        : item.state === "error"
+                          ? "shrink-0 font-semibold text-[#a53d2d]"
+                          : "shrink-0 text-[#65736b]"
+                    }
+                  >
+                    {UPLOAD_STATE_LABELS[item.state]}
+                  </span>
+                </div>
+
+                {item.error && (
+                  <div className="mt-1 text-xs text-[#9a3f2f]">
+                    {item.error}
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
 
       <div className="mt-5 space-y-3">

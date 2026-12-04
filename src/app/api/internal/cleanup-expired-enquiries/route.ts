@@ -11,6 +11,55 @@ export const runtime =
   "nodejs";
 
 
+// Direct document uploads that were never submitted with an enquiry.
+// Note: "pending-media/" is NOT cleaned here because submitted audio
+// and video files keep that path.
+const PENDING_DOCUMENT_PREFIX = "pending-documents";
+const PENDING_UPLOAD_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+async function removeStalePendingDocuments() {
+  const { data, error } = await supabaseAdmin.storage
+    .from("temporary-enquiries")
+    .list(PENDING_DOCUMENT_PREFIX, {
+      limit: 1000,
+      sortBy: { column: "created_at", order: "asc" },
+    });
+
+  if (error || !data) {
+    if (error) {
+      console.error("Pending document listing failed:", error);
+    }
+
+    return 0;
+  }
+
+  const cutoff = Date.now() - PENDING_UPLOAD_MAX_AGE_MS;
+
+  const stalePaths = data
+    .filter(
+      (object) =>
+        object.id &&
+        object.created_at &&
+        Date.parse(object.created_at) < cutoff
+    )
+    .map((object) => `${PENDING_DOCUMENT_PREFIX}/${object.name}`);
+
+  if (stalePaths.length === 0) {
+    return 0;
+  }
+
+  const { error: removeError } = await supabaseAdmin.storage
+    .from("temporary-enquiries")
+    .remove(stalePaths);
+
+  if (removeError) {
+    console.error("Pending document removal failed:", removeError);
+    return 0;
+  }
+
+  return stalePaths.length;
+}
+
 async function runCleanup(
   request: Request
 ) {
@@ -330,11 +379,15 @@ async function runCleanup(
     }
 
 
+    const deletedPendingUploads =
+      await removeStalePendingDocuments();
+
     return NextResponse.json({
       ok: true,
       deletedFiles:
         paths.length,
       deletedEnquiries,
+      deletedPendingUploads,
     });
   } catch (error) {
     console.error(

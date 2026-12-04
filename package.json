@@ -15,6 +15,7 @@
     "@supabase/supabase-js": "^2.115.0",
     "@vercel/oidc": "^3.8.6",
     "google-auth-library": "^11.0.2",
+    "jszip": "^3.10.2",
     "next": "16.3.4",
     "pdf-lib": "^1.17.1",
     "puppeteer-core": "^25.10.0",
@@ -22,6 +23,7 @@
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "resend": "^6.26.0",
+    "sharp": "^0.35.6",
     "stripe": "^22.6.1"
   },
   "devDependencies": {
