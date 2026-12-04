@@ -10,6 +10,8 @@ import CertificateActions from "@/app/admin/orders/CertificateActions";
 import TranslatorAssignment from "@/app/admin/orders/TranslatorAssignment";
 import DeleteFinalTranslation from "@/app/admin/orders/DeleteFinalTranslation";
 import SourceDocumentManager from "@/app/admin/orders/SourceDocumentManager";
+import DocumentOrderInput from "@/app/admin/orders/DocumentOrderInput";
+import { sortDocuments } from "@/lib/documents/sort-documents";
 
 export const dynamic = "force-dynamic";
 
@@ -87,15 +89,7 @@ export default async function AdminOrderDetailsPage({
   const { data: sourceDocuments, error: sourceDocumentsError } =
     await supabaseAdmin
       .from("documents")
-      .select(`
-        id,
-        original_filename,
-        mime_type,
-        file_size,
-        status,
-        storage_path,
-        created_at
-      `)
+      .select("*")
       .eq("enquiry_id", order.enquiry_id)
       .neq("status", "final_translation");
 
@@ -109,15 +103,7 @@ export default async function AdminOrderDetailsPage({
   const { data: finalDocuments, error: finalDocumentsError } =
     await supabaseAdmin
       .from("documents")
-      .select(`
-        id,
-        original_filename,
-        mime_type,
-        file_size,
-        status,
-        storage_path,
-        created_at
-      `)
+      .select("*")
       .eq("enquiry_id", order.enquiry_id)
       .eq("status", "final_translation");
 
@@ -306,7 +292,7 @@ export default async function AdminOrderDetailsPage({
         <SourceDocumentManager
           orderId={order.id}
           documents={
-            sourceDocuments ?? []
+            sortDocuments(sourceDocuments)
           }
         />
 
@@ -315,13 +301,25 @@ export default async function AdminOrderDetailsPage({
             Final Translation Files
           </h2>
 
+          <p className="mt-2 text-sm leading-6 text-[#65736b]">
+            All PDF files are included in the certified bundle in the order
+            shown by the No. field. Change a number and regenerate the bundle.
+          </p>
+
           <div className="mt-5 space-y-3">
-            {(finalDocuments ?? []).map((document) => (
+            {sortDocuments(finalDocuments).map((document, index) => (
               <div
                 key={document.id}
                 className="flex flex-col gap-3 rounded-xl border border-[#e3ebe6] bg-[#fafcfb] p-4 sm:flex-row sm:items-center sm:justify-between"
               >
-                <div>
+                <div className="flex items-start gap-4">
+                  <DocumentOrderInput
+                    documentId={document.id}
+                    sortOrder={document.sort_order}
+                    position={index + 1}
+                  />
+
+                  <div>
                   <div className="font-semibold">
                     {document.original_filename}
                   </div>
@@ -329,6 +327,7 @@ export default async function AdminOrderDetailsPage({
                   <div className="mt-1 text-xs text-[#69766f]">
                     {document.mime_type} ·{" "}
                     {(Number(document.file_size) / 1024 / 1024).toFixed(2)} MB
+                  </div>
                   </div>
                 </div>
 

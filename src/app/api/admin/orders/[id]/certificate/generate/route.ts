@@ -18,6 +18,7 @@ import { requireAdmin } from "@/lib/auth/require-admin";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import QRCode from "qrcode";
 import { getPublicAppUrl } from "@/lib/public-app-url";
+import { sortDocuments } from "@/lib/documents/sort-documents";
 
 export const runtime = "nodejs";
 
@@ -171,12 +172,7 @@ export async function POST(
       error: finalDocumentsError,
     } = await supabaseAdmin
       .from("documents")
-      .select(`
-        id,
-        storage_path,
-        original_filename,
-        mime_type
-      `)
+      .select("*")
       .eq(
         "enquiry_id",
         order.enquiry_id
@@ -192,14 +188,18 @@ export async function POST(
       );
     }
 
-    const finalPdf =
-      (finalDocuments ?? []).find(
+    /*
+      All PDF translation files are included, in the order
+      set by the admin (sort_order), then by upload time.
+    */
+    const finalPdfs =
+      sortDocuments(finalDocuments).filter(
         (document) =>
           document.mime_type ===
           "application/pdf"
       );
 
-    if (!finalPdf) {
+    if (finalPdfs.length === 0) {
       return NextResponse.json(
         {
           ok: false,
@@ -215,12 +215,7 @@ export async function POST(
       error: sourceDocumentsError,
     } = await supabaseAdmin
       .from("documents")
-      .select(`
-        id,
-        storage_path,
-        original_filename,
-        mime_type
-      `)
+      .select("*")
       .eq(
         "enquiry_id",
         order.enquiry_id
@@ -236,24 +231,37 @@ export async function POST(
       );
     }
 
-    const {
-      data: finalFileData,
-      error: finalDownloadError,
-    } =
-      await supabaseAdmin.storage
-        .from("order-final-files")
-        .download(
-          finalPdf.storage_path
-        );
+    const finalPdfBytesList: Uint8Array[] = [];
 
-    if (
-      finalDownloadError ||
-      !finalFileData
-    ) {
-      throw new Error(
-        "Unable to download the final translation."
+    for (const finalPdf of finalPdfs) {
+      const {
+        data: finalFileData,
+        error: finalDownloadError,
+      } =
+        await supabaseAdmin.storage
+          .from("order-final-files")
+          .download(
+            finalPdf.storage_path
+          );
+
+      if (
+        finalDownloadError ||
+        !finalFileData
+      ) {
+        throw new Error(
+          `Unable to download the final translation "${finalPdf.original_filename}".`
+        );
+      }
+
+      finalPdfBytesList.push(
+        new Uint8Array(
+          await finalFileData.arrayBuffer()
+        )
       );
     }
+
+    const sortedSourceDocuments =
+      sortDocuments(sourceDocuments);
 
     const outputDocument =
       await PDFDocument.create();
@@ -407,24 +415,27 @@ export async function POST(
     }
 
 
-    const finalPdfBytes =
-      new Uint8Array(
-        await finalFileData.arrayBuffer()
-      );
+    /*
+      Merge every translation PDF, in order, into one
+      continuous run of pages so that watermarking and
+      "Page X of N" numbering cover the whole translation.
+    */
+    const copiedFinalPages = [];
 
-    const finalTranslationPdf =
-      await PDFDocument.load(
-        finalPdfBytes
-      );
+    for (const finalPdfBytes of finalPdfBytesList) {
+      const finalTranslationPdf =
+        await PDFDocument.load(
+          finalPdfBytes
+        );
 
-    const finalPageIndices =
-      finalTranslationPdf.getPageIndices();
+      const pages =
+        await outputDocument.copyPages(
+          finalTranslationPdf,
+          finalTranslationPdf.getPageIndices()
+        );
 
-    const copiedFinalPages =
-      await outputDocument.copyPages(
-        finalTranslationPdf,
-        finalPageIndices
-      );
+      copiedFinalPages.push(...pages);
+    }
 
     for (
       let index = 0;
@@ -737,7 +748,7 @@ export async function POST(
 
     for (
       const sourceDocument of
-      sourceDocuments ?? []
+      sortedSourceDocuments
     ) {
       const {
         data: sourceFileData,

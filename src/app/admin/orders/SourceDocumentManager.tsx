@@ -9,12 +9,15 @@ import {
   useRouter,
 } from "next/navigation";
 
+import DocumentOrderInput from "@/app/admin/orders/DocumentOrderInput";
+
 type SourceDocument = {
   id: string;
   original_filename: string;
   mime_type: string;
   file_size: number;
   status: string;
+  sort_order?: number | null;
 };
 
 function readableStatus(
@@ -206,7 +209,8 @@ export default function SourceDocumentManager({
       <p className="mt-2 text-sm leading-6 text-[#65736b]">
         Add source documents or photographs received from the client.
         Changes to source documents require the certified bundle to be
-        generated again before delivery.
+        generated again before delivery. The No. field sets the order of
+        the source documents in the certified bundle.
       </p>
 
       <div className="mt-5 rounded-xl border border-[#dce6df] bg-[#fafcfb] p-4">
@@ -260,13 +264,20 @@ export default function SourceDocumentManager({
 
       <div className="mt-5 space-y-3">
         {documents.map(
-          (document) => (
+          (document, index) => (
             <div
               key={
                 document.id
               }
               className="flex flex-col gap-3 rounded-xl border border-[#e3ebe6] bg-[#fafcfb] p-4 sm:flex-row sm:items-center sm:justify-between"
             >
+              <div className="flex items-start gap-4">
+              <DocumentOrderInput
+                documentId={document.id}
+                sortOrder={document.sort_order}
+                position={index + 1}
+              />
+
               <div>
                 <div className="font-semibold">
                   {
@@ -296,6 +307,7 @@ export default function SourceDocumentManager({
                     document.status
                   )}
                 </div>
+              </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-3">
